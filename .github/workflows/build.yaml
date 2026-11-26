@@ -127,7 +127,7 @@ jobs:
       - name: Write the state file (kept in Git under state/)
         if: steps.exists.outputs.found == 'true'
         run: |
-          # the state keeps the ${{ env "DECK_KEY_..." }} placeholders: decK fills them in at diff/sync time
+          # the state keeps its DECK_KEY_ placeholders (decK env references): decK fills them in at diff/sync time
           mkdir -p "state/$ENVIRONMENT"
           cp .work/state.yaml "state/$ENVIRONMENT/$WS.kong.yaml"
           # review copy: deck file render replaces the placeholders with the variable names, so it is never deployed

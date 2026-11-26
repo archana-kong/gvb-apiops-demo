@@ -1,7 +1,7 @@
 name: Load consumer keys from HashiCorp Vault
 description: >-
   Reads the API keys of the consumers and exports them as the DECK_KEY_* environment variables that decK
-  substitutes into ${{ env "DECK_KEY_..." }}. The variable names are found in the given file.
+  substitutes into the env references in the state file. The variable names are found in the given file.
   Source 1 (target): HashiCorp Vault, path <prefix>/<environment>/<workspace>/consumers, one field per consumer
   (DECK_KEY_ECOMMERCE_APP -> field "ecommerce-app"). Used when vault-addr is set.
   Source 2 (until Vault exists): the GitHub secret CONSUMER_KEYS_JSON, a JSON object {"ecommerce-app":"<key>", ...}.
@@ -14,7 +14,7 @@ inputs:
     description: Konnect workspace
     required: true
   source-file:
-    description: File that contains the ${{ env "DECK_KEY_..." }} references (consumers file or state file)
+    description: File that contains the DECK_KEY_ env references (consumers file or state file)
     required: true
   vault-addr:
     description: Vault address, for example https://vault.example.com:8200. Leave empty to use keys-json.
