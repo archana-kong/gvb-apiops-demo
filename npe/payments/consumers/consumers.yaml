@@ -1,0 +1,10 @@
+_format_version: "3.0"
+# Example consumer: one application. Its key is never stored in Git: the pipeline (or the shell) supplies it
+# as the environment variable below.
+consumers:
+  - username: ecommerce-app
+    custom_id: ecommerce-app
+    acls:
+      - group: payments-ecommerce-v1
+    keyauth_credentials:
+      - key: ${{ env "DECK_KEY_ECOMMERCE_APP" }}

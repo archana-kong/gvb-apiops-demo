@@ -1,0 +1,21 @@
+_format_version: "3.0"
+# 3scale 'cors' policy -> Kong cors plugin, applied to every API in this workspace.
+# Origins/headers are demo values: take the real ones from the 3scale policy configuration.
+plugins:
+  - name: cors
+    config:
+      origins:
+        - https://portal.example.com
+      methods:
+        - GET
+        - POST
+        - OPTIONS
+      headers:
+        - Accept
+        - Content-Type
+        - X-API-Key
+        - user_key
+      exposed_headers:
+        - X-Request-Id
+      credentials: false
+      max_age: 3600

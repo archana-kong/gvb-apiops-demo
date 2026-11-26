@@ -1,0 +1,12 @@
+_format_version: "3.0"
+# Authorization: only consumers in the group finance-paymentverification-v1 may call this API.
+add-plugins:
+  - selectors:
+      - "$..services[?(@.name=='finance-paymentverification-v1')]"
+    overwrite: false
+    plugins:
+      - name: acl
+        config:
+          allow:
+            - finance-paymentverification-v1
+          hide_groups_header: true

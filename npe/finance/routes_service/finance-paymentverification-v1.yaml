@@ -1,0 +1,24 @@
+_format_version: "3.0"
+services:
+- host: backend.example.com
+  name: finance-paymentverification-v1
+  path: /
+  plugins: []
+  port: 443
+  protocol: https
+  routes:
+  - methods:
+    - GET
+    name: finance-paymentverification-v1_listverifications
+    paths:
+    - ~/analytics/publictransportpayment/verification/v1/verifications$
+    plugins: []
+    regex_priority: 200
+    strip_path: false
+    tags:
+    - domain-finance
+    - api-finance-paymentverification-v1
+  tags:
+  - domain-finance
+  - api-finance-paymentverification-v1
+upstreams: []

@@ -1,0 +1,254 @@
+{
+  "_type": "export",
+  "__export_format": 4,
+  "__export_date": "2026-11-26T16:05:58.000Z",
+  "__export_source": "insomnia.desktop.app:v10.0.0",
+  "resources": [
+    {
+      "_id": "wrk_gvb_apiops",
+      "_type": "workspace",
+      "parentId": null,
+      "modified": 1795709158464,
+      "created": 1795709158464,
+      "name": "GVB APIOps demo",
+      "description": "Calls through the data plane that serves GVB_CP. Expected results are in each request description.",
+      "scope": "collection"
+    },
+    {
+      "_id": "env_gvb_base",
+      "_type": "environment",
+      "parentId": "wrk_gvb_apiops",
+      "modified": 1795709158464,
+      "created": 1795709158464,
+      "name": "Base Environment",
+      "data": {
+        "proxy_url": "https://localhost:9443",
+        "key_ecommerce_app": "<API key of the ecommerce-app consumer>",
+        "key_finance_app": "<API key of the finance-app consumer>"
+      },
+      "dataPropertyOrder": null,
+      "color": null,
+      "isPrivate": false,
+      "metaSortKey": 1795709158464
+    },
+    {
+      "_id": "fld_payments",
+      "_type": "request_group",
+      "parentId": "wrk_gvb_apiops",
+      "modified": 1795709158464,
+      "created": 1795709158464,
+      "name": "payments workspace",
+      "description": "",
+      "environment": {},
+      "environmentPropertyOrder": null,
+      "metaSortKey": -2000
+    },
+    {
+      "_id": "fld_finance",
+      "_type": "request_group",
+      "parentId": "wrk_gvb_apiops",
+      "modified": 1795709158464,
+      "created": 1795709158464,
+      "name": "finance workspace",
+      "description": "",
+      "environment": {},
+      "environmentPropertyOrder": null,
+      "metaSortKey": -1000
+    },
+    {
+      "_id": "req_gvb_01",
+      "_type": "request",
+      "parentId": "fld_payments",
+      "modified": 1795709158464,
+      "created": 1795709158464,
+      "url": "{{ _.proxy_url }}/payments/ecommerce/v1/orders",
+      "name": "payments: user_key header",
+      "description": "Expect 200. The echo shows the path the backend received.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "user_key",
+          "value": "{{ _.key_ecommerce_app }}"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": -1000,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_gvb_02",
+      "_type": "request",
+      "parentId": "fld_payments",
+      "modified": 1795709158464,
+      "created": 1795709158464,
+      "url": "{{ _.proxy_url }}/payments/ecommerce/v1/orders",
+      "name": "payments: X-API-Key header",
+      "description": "Expect 200. This API accepts both header names.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "X-API-Key",
+          "value": "{{ _.key_ecommerce_app }}"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": -999,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_gvb_03",
+      "_type": "request",
+      "parentId": "fld_payments",
+      "modified": 1795709158464,
+      "created": 1795709158464,
+      "url": "{{ _.proxy_url }}/payments/ecommerce/v1/orders",
+      "name": "payments: no key",
+      "description": "Expect 401: No API key found in request.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [],
+      "authentication": {},
+      "metaSortKey": -998,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_gvb_04",
+      "_type": "request",
+      "parentId": "fld_payments",
+      "modified": 1795709158464,
+      "created": 1795709158464,
+      "url": "{{ _.proxy_url }}/payments/ecommerce/v1/orders",
+      "name": "payments: CORS pre-flight",
+      "description": "A browser sends this OPTIONS request by itself before a cross-origin call. Expect 200 with Access-Control-Allow-* headers, without a key.",
+      "method": "OPTIONS",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Origin",
+          "value": "https://portal.example.com"
+        },
+        {
+          "name": "Access-Control-Request-Method",
+          "value": "GET"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": -997,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_gvb_05",
+      "_type": "request",
+      "parentId": "fld_finance",
+      "modified": 1795709158464,
+      "created": 1795709158464,
+      "url": "{{ _.proxy_url }}/analytics/publictransportpayment/verification/v1/verifications",
+      "name": "finance: X-API-Key header",
+      "description": "Expect 200.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "X-API-Key",
+          "value": "{{ _.key_finance_app }}"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": -996,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_gvb_06",
+      "_type": "request",
+      "parentId": "fld_finance",
+      "modified": 1795709158464,
+      "created": 1795709158464,
+      "url": "{{ _.proxy_url }}/analytics/publictransportpayment/verification/v1/verifications",
+      "name": "finance: user_key header (not accepted)",
+      "description": "Expect 401: this API accepts only X-API-Key.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "user_key",
+          "value": "{{ _.key_finance_app }}"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": -995,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    },
+    {
+      "_id": "req_gvb_07",
+      "_type": "request",
+      "parentId": "fld_finance",
+      "modified": 1795709158464,
+      "created": 1795709158464,
+      "url": "{{ _.proxy_url }}/analytics/publictransportpayment/verification/v1/verifications",
+      "name": "finance: payments key (other workspace)",
+      "description": "Expect 401. The payments consumer exists only in the payments workspace; the finance workspace does not know its key (consumers are not shared between workspaces).",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "X-API-Key",
+          "value": "{{ _.key_ecommerce_app }}"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": -994,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global"
+    }
+  ]
+}

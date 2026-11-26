@@ -1,0 +1,97 @@
+_format_version: "3.0"
+consumers:
+- acls:
+  - group: finance-paymentverification-v1
+  custom_id: finance-app
+  keyauth_credentials:
+  - key: ${{ env "DECK_KEY_FINANCE_APP" }}
+  tags:
+  - apiops
+  - domain-finance
+  - env-npe
+  username: finance-app
+plugins:
+- config:
+    credentials: false
+    exposed_headers:
+    - X-Request-Id
+    headers:
+    - Accept
+    - Content-Type
+    - X-API-Key
+    - user_key
+    max_age: 3600
+    methods:
+    - GET
+    - POST
+    - OPTIONS
+    origins:
+    - https://portal.example.com
+  name: cors
+  tags:
+  - apiops
+  - domain-finance
+  - env-npe
+services:
+- connect_timeout: 5000
+  host: httpbin.org
+  name: finance-paymentverification-v1
+  path: /anything
+  plugins:
+  - config:
+      allowed_payload_size: 10
+      size_unit: megabytes
+    name: request-size-limiting
+    tags:
+    - apiops
+    - domain-finance
+    - env-npe
+  - config:
+      allow:
+      - finance-paymentverification-v1
+      hide_groups_header: true
+    name: acl
+    tags:
+    - apiops
+    - domain-finance
+    - env-npe
+  - config:
+      hide_credentials: true
+      key_in_body: false
+      key_in_header: true
+      key_in_query: false
+      key_names:
+      - X-API-Key
+    name: key-auth
+    tags:
+    - apiops
+    - domain-finance
+    - env-npe
+  port: 443
+  protocol: https
+  read_timeout: 30000
+  retries: 2
+  routes:
+  - methods:
+    - GET
+    - OPTIONS
+    name: finance-paymentverification-v1_listverifications
+    paths:
+    - ~/analytics/publictransportpayment/verification/v1/verifications$
+    plugins: []
+    protocols:
+    - https
+    regex_priority: 200
+    strip_path: false
+    tags:
+    - domain-finance
+    - api-finance-paymentverification-v1
+    - apiops
+    - env-npe
+  tags:
+  - domain-finance
+  - api-finance-paymentverification-v1
+  - apiops
+  - env-npe
+  write_timeout: 30000
+upstreams: []

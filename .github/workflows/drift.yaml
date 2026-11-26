@@ -1,0 +1,71 @@
+name: Drift check
+
+# Compares Konnect with the state files in Git (deck gateway diff). Fails when someone changed Konnect by hand.
+on:
+  schedule:
+    - cron: "0 6 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.find.outputs.matrix }}
+      any: ${{ steps.find.outputs.any }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: find
+        run: |
+          m="$(find state -mindepth 2 -maxdepth 2 -name '*.kong.yaml' 2>/dev/null | sort \
+               | sed -E 's#state/([^/]+)/([^/]+)\.kong\.yaml#{"environment":"\1","workspace":"\2"}#' | jq -sc '.')"
+          [ -n "$m" ] || m='[]'
+          echo "matrix=$m" >> "$GITHUB_OUTPUT"
+          echo "any=$([ "$m" = '[]' ] && echo false || echo true)" >> "$GITHUB_OUTPUT"
+
+  drift:
+    name: Drift ${{ matrix.environment }} / ${{ matrix.workspace }}
+    needs: detect
+    if: needs.detect.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ matrix.environment }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
+    env:
+      STATE: state/${{ matrix.environment }}/${{ matrix.workspace }}.kong.yaml
+      WS: ${{ matrix.workspace }}
+      DECK_ANALYTICS: "false"
+      DECK_KONNECT_ADDR: ${{ vars.KONNECT_ADDR || 'https://eu.api.konghq.com' }}
+      DECK_KONNECT_CONTROL_PLANE_NAME: ${{ (matrix.environment == 'prd' && vars.KONNECT_CP_PRD) || (matrix.environment == 'npe' && (vars.KONNECT_CP_NPE || 'GVB_CP')) || '' }}
+      DECK_KONNECT_TOKEN: ${{ secrets.KONNECT_SYSTEM_ACCESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: kong/setup-deck@v1
+        with:
+          deck-version: "1.70.1"
+          wrapper: false
+      - name: Read the consumer keys from HashiCorp Vault
+        uses: ./.github/actions/load-consumer-keys
+        with:
+          environment: ${{ matrix.environment }}
+          workspace: ${{ matrix.workspace }}
+          source-file: ${{ env.STATE }}
+          vault-addr: ${{ vars.VAULT_ADDR }}
+          keys-json: ${{ secrets.CONSUMER_KEYS_JSON }}
+          vault-prefix: ${{ vars.VAULT_PREFIX || 'secret/data/gvb' }}
+          vault-role: ${{ vars.VAULT_ROLE }}
+          vault-token: ${{ secrets.VAULT_TOKEN }}
+          vault-namespace: ${{ vars.VAULT_NAMESPACE }}
+      - name: Diff (exit code 2 = drift)
+        run: |
+          set +e
+          out="$(deck gateway diff --workspace "$WS" --select-tag "domain-$WS" --non-zero-exit-code --no-color "$STATE" 2>&1)"; rc=$?
+          for v in $(env | grep -oE '^DECK_KEY_[A-Z0-9_]+'); do val="${!v}"; [ -n "$val" ] && out="${out//"$val"/***}"; done
+          { echo "### ${{ matrix.environment }} / $WS: $([ "$rc" = 0 ] && echo 'no drift' || echo 'DRIFT')"; echo '```diff'; printf '%s\n' "$out" | head -c 60000; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$out"
+          exit $rc

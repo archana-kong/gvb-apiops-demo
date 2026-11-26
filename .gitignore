@@ -1,0 +1,9 @@
+# decK working files: rebuilt by scripts/build.sh on every run (the pipeline uploads them as artifacts)
+.generated/
+# local secrets and dumps (may contain consumer keys)
+.env
+*.local.yaml
+backup*.yaml
+*.rendered.yaml
+.work/
+.DS_Store

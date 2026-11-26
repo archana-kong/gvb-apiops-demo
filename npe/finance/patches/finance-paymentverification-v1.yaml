@@ -1,0 +1,24 @@
+_format_version: "3.0"
+# Environment settings for finance-paymentverification-v1 (NPE). The spec only holds a placeholder backend; the environment decides the real one.
+# DEMO backend: httpbin.org echoes the request. For a real NPE backend change host, port and path here.
+patches:
+  - selectors:
+      - "$..services[?(@.name=='finance-paymentverification-v1')]"
+    values:
+      host: httpbin.org
+      port: 443
+      protocol: https
+      path: /anything
+      connect_timeout: 5000
+      read_timeout: 30000
+      write_timeout: 30000
+      retries: 2
+  - selectors:
+      - "$..services[?(@.name=='finance-paymentverification-v1')].routes[*]"
+    values:
+      protocols:
+        - https
+      # CORS pre-flight: the browser sends OPTIONS first, so the route must also match OPTIONS.
+      methods:
+        - GET
+        - OPTIONS

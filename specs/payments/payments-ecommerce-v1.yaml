@@ -1,0 +1,38 @@
+openapi: 3.0.3
+info:
+  title: payments-ecommerce-v1
+  version: 1.0.0
+  description: >-
+    DEMO API for e-commerce payments. The name and path follow the 3scale ACC inventory; the operation is a placeholder.
+x-kong-name: payments-ecommerce-v1
+servers:
+  # placeholder backend; the real host for each environment is set by npe/payments/patches/
+  - url: https://backend.example.com
+tags:
+  - name: payments
+    description: Payments domain APIs.
+security:
+  - userKey: []
+  - xApiKey: []
+paths:
+  /payments/ecommerce/v1/orders:
+    get:
+      tags: [payments]
+      operationId: listOrders
+      summary: List orders
+      description: Lists the orders visible to the calling application.
+      responses:
+        "200":
+          description: OK
+components:
+  securitySchemes:
+    userKey:
+      type: apiKey
+      in: header
+      name: user_key
+      description: API key sent in the user_key header.
+    xApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: API key sent in the X-API-Key header.

@@ -1,0 +1,15 @@
+_format_version: "3.0"
+# Authentication: an API key in a header. key_names = the header name(s) the client may use.
+add-plugins:
+  - selectors:
+      - "$..services[?(@.name=='finance-paymentverification-v1')]"
+    overwrite: false
+    plugins:
+      - name: key-auth
+        config:
+          key_names:
+            - X-API-Key
+          key_in_header: true
+          key_in_query: false
+          key_in_body: false
+          hide_credentials: true

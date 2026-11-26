@@ -1,0 +1,13 @@
+_format_version: "3.0"
+# NPE global settings: plugins added to EVERY API (service) in NPE by the build (deck file add-plugins).
+# Used while the state file is built; the deployment sends only the finished state file.
+# Production gets its own copy under prd/global_settings/.
+add-plugins:
+  - selectors:
+      - "$..services[*]"
+    overwrite: false
+    plugins:
+      - name: request-size-limiting
+        config:
+          allowed_payload_size: 10
+          size_unit: megabytes

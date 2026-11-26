@@ -1,0 +1,37 @@
+# Spectral-style ruleset for OpenAPI specs (deck file lint). Runs on every pull request.
+# Blueprint 7.5: functional descriptions are routinely missing today, so they are enforced here.
+extends: [[spectral:oas, recommended]]
+
+rules:
+  info-description-required:
+    description: "The API needs a functional description (what it does, for whom)."
+    message: "info.description is missing."
+    severity: error
+    given: "$.info"
+    then:
+      field: description
+      function: truthy
+  operation-id-required:
+    description: "Every operation needs an operationId (it becomes the Kong route name)."
+    message: "Operation is missing operationId."
+    severity: error
+    given: "$.paths[*][get,post,put,patch,delete]"
+    then:
+      field: operationId
+      function: truthy
+  operation-description-required:
+    description: "Every operation needs a description."
+    message: "Operation is missing a description."
+    severity: warn
+    given: "$.paths[*][get,post,put,patch,delete]"
+    then:
+      field: description
+      function: truthy
+  x-kong-name-required:
+    description: "x-kong-name fixes the Kong service name, so it never changes by accident."
+    message: "Root-level x-kong-name is missing."
+    severity: error
+    given: "$"
+    then:
+      field: x-kong-name
+      function: truthy

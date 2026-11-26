@@ -1,0 +1,90 @@
+name: Load consumer keys from HashiCorp Vault
+description: >-
+  Reads the API keys of the consumers and exports them as the DECK_KEY_* environment variables that decK
+  substitutes into ${{ env "DECK_KEY_..." }}. The variable names are found in the given file.
+  Source 1 (target): HashiCorp Vault, path <prefix>/<environment>/<workspace>/consumers, one field per consumer
+  (DECK_KEY_ECOMMERCE_APP -> field "ecommerce-app"). Used when vault-addr is set.
+  Source 2 (until Vault exists): the GitHub secret CONSUMER_KEYS_JSON, a JSON object {"ecommerce-app":"<key>", ...}.
+
+inputs:
+  environment:
+    description: npe or prd
+    required: true
+  workspace:
+    description: Konnect workspace
+    required: true
+  source-file:
+    description: File that contains the ${{ env "DECK_KEY_..." }} references (consumers file or state file)
+    required: true
+  vault-addr:
+    description: Vault address, for example https://vault.example.com:8200. Leave empty to use keys-json.
+    default: ""
+  keys-json:
+    description: JSON object with the consumer keys, used when vault-addr is empty
+    default: ""
+  vault-prefix:
+    description: KV v2 data path prefix
+    default: secret/data/gvb
+  vault-role:
+    description: Vault JWT role. If set, GitHub's OIDC token is used to log in (no stored token).
+    default: ""
+  vault-token:
+    description: Vault token, used when no role is set
+    default: ""
+  vault-namespace:
+    description: Vault namespace (HCP Vault uses "admin")
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Work out which Vault fields are needed
+      id: map
+      shell: bash
+      run: |
+        set -euo pipefail
+        path="${{ inputs.vault-prefix }}/${{ inputs.environment }}/${{ inputs.workspace }}/consumers"
+        lines=""
+        for v in $(grep -oE 'env "DECK_KEY_[A-Z0-9_]+"' "${{ inputs.source-file }}" | sed -E 's/env "(.*)"/\1/' | sort -u); do
+          field="$(echo "${v#DECK_KEY_}" | tr 'A-Z_' 'a-z-')"
+          lines+="${path} ${field} | ${v} ;"$'\n'
+        done
+        [ -n "$lines" ] || { echo "no DECK_KEY_ variables found in ${{ inputs.source-file }}"; exit 0; }
+        { echo "secrets<<EOF"; printf '%s' "$lines"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+
+    - name: Read the keys from Vault (GitHub OIDC login)
+      if: inputs.vault-addr != '' && inputs.vault-role != '' && steps.map.outputs.secrets != ''
+      uses: hashicorp/vault-action@v4
+      with:
+        url: ${{ inputs.vault-addr }}
+        namespace: ${{ inputs.vault-namespace }}
+        method: jwt
+        role: ${{ inputs.vault-role }}
+        secrets: ${{ steps.map.outputs.secrets }}
+
+    - name: Read the keys from Vault (token)
+      if: inputs.vault-addr != '' && inputs.vault-role == '' && steps.map.outputs.secrets != ''
+      uses: hashicorp/vault-action@v4
+      with:
+        url: ${{ inputs.vault-addr }}
+        namespace: ${{ inputs.vault-namespace }}
+        method: token
+        token: ${{ inputs.vault-token }}
+        secrets: ${{ steps.map.outputs.secrets }}
+
+    - name: Read the keys from the GitHub secret CONSUMER_KEYS_JSON (no Vault yet)
+      if: inputs.vault-addr == ''
+      shell: bash
+      env:
+        KEYS_JSON: ${{ inputs.keys-json }}
+        SOURCE_FILE: ${{ inputs.source-file }}
+      run: |
+        set -euo pipefail
+        [ -n "$KEYS_JSON" ] || { echo "::error::no Vault address and no CONSUMER_KEYS_JSON secret: the consumer keys are missing"; exit 1; }
+        for v in $(grep -oE 'env "DECK_KEY_[A-Z0-9_]+"' "$SOURCE_FILE" | sed -E 's/env "(.*)"/\1/' | sort -u); do
+          field="$(echo "${v#DECK_KEY_}" | tr 'A-Z_' 'a-z-')"
+          val="$(jq -r --arg f "$field" '.[$f] // empty' <<<"$KEYS_JSON")"
+          [ -n "$val" ] || { echo "::error::CONSUMER_KEYS_JSON has no field '$field'"; exit 1; }
+          echo "::add-mask::$val"
+          echo "$v=$val" >> "$GITHUB_ENV"
+        done

@@ -1,0 +1,165 @@
+name: Deploy to Konnect
+
+# Runs when a state file under state/ changes on main (that is, when the pull request from build.yaml is merged).
+# Backup -> sync -> automatic rollback to the previous state file if the sync fails -> verify -> keep the state.
+on:
+  push:
+    branches: [main]
+    paths: ["state/**", ".github/workflows/deploy.yaml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  DECK_VERSION: "1.70.1"
+
+jobs:
+  detect:
+    name: Which state files exist
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.find.outputs.matrix }}
+      any: ${{ steps.find.outputs.any }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: find
+        run: |
+          # state/<environment>/<workspace>.kong.yaml  ->  [{"environment":"npe","workspace":"payments"}, ...]  (npe sorts before prd)
+          m="$(find state -mindepth 2 -maxdepth 2 -name '*.kong.yaml' 2>/dev/null | sort \
+               | sed -E 's#state/([^/]+)/([^/]+)\.kong\.yaml#{"environment":"\1","workspace":"\2"}#' | jq -sc '.')"
+          [ -n "$m" ] || m='[]'
+          echo "matrix=$m" >> "$GITHUB_OUTPUT"
+          echo "any=$([ "$m" = '[]' ] && echo false || echo true)" >> "$GITHUB_OUTPUT"
+          echo "$m"
+
+  deploy:
+    name: Deploy ${{ matrix.environment }} / ${{ matrix.workspace }}
+    needs: detect
+    if: needs.detect.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ matrix.environment }}
+    strategy:
+      fail-fast: true
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
+    env:
+      ENVIRONMENT: ${{ matrix.environment }}
+      WS: ${{ matrix.workspace }}
+      STATE: state/${{ matrix.environment }}/${{ matrix.workspace }}.kong.yaml
+      DECK_ANALYTICS: "false"
+      DECK_KONNECT_ADDR: ${{ vars.KONNECT_ADDR || 'https://eu.api.konghq.com' }}
+      # prd never falls back to the npe control plane
+      DECK_KONNECT_CONTROL_PLANE_NAME: ${{ (matrix.environment == 'prd' && vars.KONNECT_CP_PRD) || (matrix.environment == 'npe' && (vars.KONNECT_CP_NPE || 'GVB_CP')) || '' }}
+      DECK_KONNECT_TOKEN: ${{ secrets.KONNECT_SYSTEM_ACCESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the rollback needs the previous version of the state file
+
+      - name: Install decK
+        uses: kong/setup-deck@v1
+        with:
+          deck-version: ${{ env.DECK_VERSION }}
+          wrapper: false
+
+      - name: Required settings are present
+        run: |
+          [ -n "$DECK_KONNECT_CONTROL_PLANE_NAME" ] || { echo "::error::no control plane name for $ENVIRONMENT (set KONNECT_CP_PRD / KONNECT_CP_NPE)"; exit 1; }
+          [ -n "$DECK_KONNECT_TOKEN" ] || { echo "::error::secret KONNECT_SYSTEM_ACCESS_TOKEN is missing in environment $ENVIRONMENT"; exit 1; }
+
+      - name: Read the consumer keys from HashiCorp Vault
+        uses: ./.github/actions/load-consumer-keys
+        with:
+          environment: ${{ env.ENVIRONMENT }}
+          workspace: ${{ env.WS }}
+          source-file: ${{ env.STATE }}
+          vault-addr: ${{ vars.VAULT_ADDR }}
+          keys-json: ${{ secrets.CONSUMER_KEYS_JSON }}
+          vault-prefix: ${{ vars.VAULT_PREFIX || 'secret/data/gvb' }}
+          vault-role: ${{ vars.VAULT_ROLE }}
+          vault-token: ${{ secrets.VAULT_TOKEN }}
+          vault-namespace: ${{ vars.VAULT_NAMESPACE }}
+
+      - name: Check the connection to Konnect (deck gateway ping)
+        run: deck gateway ping
+
+      - name: Validate against Konnect (deck gateway validate)
+        run: |
+          set +e
+          out="$(deck gateway validate --workspace "$WS" "$STATE" 2>&1)"; rc=$?
+          echo "$out"
+          # a workspace that does not exist yet is created by the first sync
+          if [ $rc -ne 0 ] && echo "$out" | grep -qiE 'workspace.*(not found|does not exist|not exist|doesn.t exist)'; then exit 0; fi
+          exit $rc
+
+      - name: Back up what is in Konnect now (deck gateway dump)
+        id: backup
+        run: |
+          mkdir -p .work
+          set +e
+          deck gateway dump --workspace "$WS" --select-tag "domain-$WS" --skip-consumers --yes \
+            --output-file ".work/backup-before.yaml" 2>&1
+          # a workspace that does not exist yet has nothing to back up
+          [ -f .work/backup-before.yaml ] && echo "have=true" >> "$GITHUB_OUTPUT" || echo "have=false" >> "$GITHUB_OUTPUT"
+          true
+
+      - name: Keep the backup (consumers are not included, so it holds no keys)
+        if: steps.backup.outputs.have == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-before-${{ env.ENVIRONMENT }}-${{ env.WS }}-${{ github.sha }}
+          path: .work/backup-before.yaml
+          retention-days: 90
+
+      - name: What will change (deck gateway diff)
+        id: diff
+        run: |
+          set +e
+          out="$(deck gateway diff --workspace "$WS" --select-tag "domain-$WS" --non-zero-exit-code --no-color "$STATE" 2>&1)"; rc=$?
+          if [ $rc -ne 0 ] && [ $rc -ne 2 ]; then
+            if echo "$out" | grep -qiE 'workspace.*(not found|does not exist|not exist|doesn.t exist)'; then rc=2; else echo "$out"; exit $rc; fi
+          fi
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          echo "### $ENVIRONMENT / $WS: $([ "$rc" = 0 ] && echo 'nothing to change' || echo 'changes found')" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply (deck gateway sync, creates the workspace if it does not exist)
+        id: sync
+        if: steps.diff.outputs.rc == '2'
+        run: deck gateway sync --workspace "$WS" --select-tag "domain-$WS" --yes "$STATE"
+
+      - name: Roll back with deck if the sync failed
+        if: failure() && steps.sync.outcome == 'failure'
+        run: |
+          # the previous version of this state file in Git is the last known good state
+          prev="$(git log --format=%H -n 2 -- "$STATE" | sed -n 2p)"
+          if [ -n "$prev" ]; then
+            echo "rolling back to the state file of commit $prev"
+            git show "$prev:$STATE" > .work/previous.kong.yaml
+            deck gateway sync --workspace "$WS" --select-tag "domain-$WS" --yes .work/previous.kong.yaml
+          else
+            echo "first deployment: removing what was created (deck gateway reset)"
+            deck gateway reset --workspace "$WS" --select-tag "domain-$WS" --force
+          fi
+
+      - name: Konnect now matches the state file (second deck gateway diff)
+        if: steps.sync.outcome == 'success'
+        run: deck gateway diff --workspace "$WS" --select-tag "domain-$WS" --non-zero-exit-code --no-color "$STATE"
+
+      - name: Dump what is deployed now (deck gateway dump)
+        if: steps.sync.outcome == 'success'
+        run: |
+          deck gateway dump --workspace "$WS" --select-tag "domain-$WS" --skip-consumers --yes \
+            --output-file ".work/deployed.yaml"
+
+      - name: Keep the deployed state file and the dump
+        if: steps.sync.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployed-${{ env.ENVIRONMENT }}-${{ env.WS }}-${{ github.sha }}
+          path: |
+            ${{ env.STATE }}
+            .work/deployed.yaml
+          retention-days: 90

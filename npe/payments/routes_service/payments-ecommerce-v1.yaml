@@ -1,0 +1,24 @@
+_format_version: "3.0"
+services:
+- host: backend.example.com
+  name: payments-ecommerce-v1
+  path: /
+  plugins: []
+  port: 443
+  protocol: https
+  routes:
+  - methods:
+    - GET
+    name: payments-ecommerce-v1_listorders
+    paths:
+    - ~/payments/ecommerce/v1/orders$
+    plugins: []
+    regex_priority: 200
+    strip_path: false
+    tags:
+    - domain-payments
+    - api-payments-ecommerce-v1
+  tags:
+  - domain-payments
+  - api-payments-ecommerce-v1
+upstreams: []

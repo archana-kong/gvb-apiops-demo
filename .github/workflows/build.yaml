@@ -1,0 +1,206 @@
+name: Build deck state
+
+# Same model as the reference repo: build the decK state file from the specs and the config folders,
+# check it against Konnect, and open a pull request with the state file and the diff.
+# Merging that pull request triggers deploy.yaml.
+on:
+  push:
+    branches: [main]
+    paths: ["specs/**", "npe/**", "prd/**", "lint/**", ".github/workflows/build.yaml", ".github/actions/**"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to build
+        type: choice
+        options: [npe, prd]
+        default: npe
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+env:
+  DECK_VERSION: "1.70.1"
+
+jobs:
+  build:
+    name: Build ${{ inputs.environment || 'npe' }} / ${{ matrix.workspace }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'npe' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: [payments, finance]
+    env:
+      ENVIRONMENT: ${{ inputs.environment || 'npe' }}
+      WS: ${{ matrix.workspace }}
+      DECK_ANALYTICS: "false"
+      DECK_KONNECT_ADDR: ${{ vars.KONNECT_ADDR || 'https://eu.api.konghq.com' }}
+      DECK_KONNECT_CONTROL_PLANE_NAME: ${{ (inputs.environment == 'prd' && vars.KONNECT_CP_PRD) || (inputs.environment != 'prd' && (vars.KONNECT_CP_NPE || 'GVB_CP')) || '' }}
+      DECK_KONNECT_TOKEN: ${{ secrets.KONNECT_SYSTEM_ACCESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Skip workspaces that have no folder in this environment
+        id: exists
+        run: |
+          if [ -d "$ENVIRONMENT/$WS" ]; then echo "found=true" >> "$GITHUB_OUTPUT"; else echo "found=false" >> "$GITHUB_OUTPUT"; echo "::notice::no $ENVIRONMENT/$WS folder, nothing to build"; fi
+
+      - name: Install decK
+        if: steps.exists.outputs.found == 'true'
+        uses: kong/setup-deck@v1
+        with:
+          deck-version: ${{ env.DECK_VERSION }}
+          wrapper: false
+
+      - name: Lint the OpenAPI specs (deck file lint)
+        if: steps.exists.outputs.found == 'true'
+        run: |
+          for spec in specs/$WS/*.yaml; do
+            echo "lint $spec"; deck file lint -s "$spec" lint/openapi-ruleset.yaml
+          done
+
+      - name: OpenAPI to Kong services and routes (deck file openapi2kong)
+        if: steps.exists.outputs.found == 'true'
+        run: |
+          mkdir -p "$ENVIRONMENT/$WS/routes_service"
+          for spec in specs/$WS/*.yaml; do
+            name="$(basename "$spec" .yaml)"
+            deck file openapi2kong -s "$spec" --no-id --select-tag "domain-$WS,api-$name" \
+              -o "$ENVIRONMENT/$WS/routes_service/$name.yaml"
+          done
+
+      - name: Merge services, global plugins and consumers (deck file merge)
+        if: steps.exists.outputs.found == 'true'
+        run: |
+          mkdir -p .work
+          deck file merge "$ENVIRONMENT/$WS"/routes_service/*.yaml "$ENVIRONMENT/$WS"/global_plugins/*.yaml \
+            "$ENVIRONMENT/$WS"/consumers/*.yaml -o .work/state.yaml
+
+      - name: Add the global settings and the per-API plugins (deck file add-plugins)
+        if: steps.exists.outputs.found == 'true'
+        run: |
+          for f in "$ENVIRONMENT"/global_settings/*.yaml "$ENVIRONMENT/$WS"/plugins/*.yaml "$ENVIRONMENT/$WS"/auth/*.yaml; do
+            echo "add-plugins $f"
+            deck file add-plugins -s .work/state.yaml -o .work/state.yaml "$f"
+          done
+
+      - name: Apply environment patches (deck file patch)
+        if: steps.exists.outputs.found == 'true'
+        run: |
+          for f in "$ENVIRONMENT/$WS"/patches/*.yaml; do
+            echo "patch $f"
+            deck file patch -s .work/state.yaml -o .work/state.yaml "$f"
+          done
+
+      - name: Tag every entity (deck file add-tags, list-tags)
+        if: steps.exists.outputs.found == 'true'
+        run: |
+          deck file add-tags apiops "domain-$WS" "env-$ENVIRONMENT" -s .work/state.yaml -o .work/state.yaml \
+            --selector '$.services[*]' --selector '$..routes[*]' --selector '$..plugins[*]' \
+            --selector '$.plugins[*]' --selector '$.consumers[*]'
+          deck file list-tags -s .work/state.yaml
+
+      - name: Lint the Kong state (deck file lint)
+        if: steps.exists.outputs.found == 'true'
+        run: deck file lint -s .work/state.yaml lint/kong-ruleset.yaml
+
+      - name: Read the consumer keys from HashiCorp Vault
+        if: steps.exists.outputs.found == 'true'
+        uses: ./.github/actions/load-consumer-keys
+        with:
+          environment: ${{ env.ENVIRONMENT }}
+          workspace: ${{ env.WS }}
+          source-file: .work/state.yaml
+          vault-addr: ${{ vars.VAULT_ADDR }}
+          keys-json: ${{ secrets.CONSUMER_KEYS_JSON }}
+          vault-prefix: ${{ vars.VAULT_PREFIX || 'secret/data/gvb' }}
+          vault-role: ${{ vars.VAULT_ROLE }}
+          vault-token: ${{ secrets.VAULT_TOKEN }}
+          vault-namespace: ${{ vars.VAULT_NAMESPACE }}
+
+      - name: Validate the state offline (deck file validate)
+        if: steps.exists.outputs.found == 'true'
+        run: deck file validate .work/state.yaml
+
+      - name: Write the state file (kept in Git under state/)
+        if: steps.exists.outputs.found == 'true'
+        run: |
+          # the state keeps the ${{ env "DECK_KEY_..." }} placeholders: decK fills them in at diff/sync time
+          mkdir -p "state/$ENVIRONMENT"
+          cp .work/state.yaml "state/$ENVIRONMENT/$WS.kong.yaml"
+          # review copy: deck file render replaces the placeholders with the variable names, so it is never deployed
+          deck file render .work/state.yaml -o .work/review.yaml
+
+      - name: Check the connection to Konnect (deck gateway ping)
+        if: steps.exists.outputs.found == 'true'
+        run: deck gateway ping
+
+      - name: Validate against Konnect (deck gateway validate)
+        id: gwvalidate
+        if: steps.exists.outputs.found == 'true'
+        run: |
+          set +e
+          out="$(deck gateway validate --workspace "$WS" "state/$ENVIRONMENT/$WS.kong.yaml" 2>&1)"; rc=$?
+          echo "$out"
+          if [ $rc -ne 0 ] && echo "$out" | grep -qiE 'workspace.*(not found|does not exist|not exist|doesn.t exist)'; then
+            echo "::notice::workspace $WS does not exist yet. decK creates it on the first deck gateway sync."
+            exit 0
+          fi
+          exit $rc
+
+      - name: What would change in Konnect (deck gateway diff)
+        id: diff
+        if: steps.exists.outputs.found == 'true'
+        run: |
+          set +e
+          out="$(deck gateway diff --workspace "$WS" --select-tag "domain-$WS" --non-zero-exit-code --no-color \
+                 "state/$ENVIRONMENT/$WS.kong.yaml" 2>&1)"; rc=$?
+          if [ $rc -ne 0 ] && [ $rc -ne 2 ]; then
+            if echo "$out" | grep -qiE 'workspace.*(not found|does not exist|not exist|doesn.t exist)'; then
+              out="Workspace $WS does not exist yet: the first deploy creates it and everything below is new."
+            else
+              echo "$out"; exit $rc
+            fi
+          fi
+          # never publish consumer keys
+          for v in $(env | grep -oE '^DECK_KEY_[A-Z0-9_]+'); do val="${!v}"; [ -n "$val" ] && out="${out//"$val"/***}"; done
+          printf '%s\n' "$out" > .work/diff.txt
+          { echo "### deck gateway diff: $ENVIRONMENT / $WS"; echo '```diff'; head -c 60000 .work/diff.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the state file and the diff
+        if: steps.exists.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: deck-state-${{ env.ENVIRONMENT }}-${{ env.WS }}-${{ github.sha }}
+          path: |
+            state/${{ env.ENVIRONMENT }}/${{ env.WS }}.kong.yaml
+            .work/diff.txt
+            .work/review.yaml
+          retention-days: 90
+
+      - name: Write the pull request text
+        if: steps.exists.outputs.found == 'true'
+        run: |
+          {
+            echo "Merging this pull request deploys the state file to **$ENVIRONMENT / $WS** on control plane \`$DECK_KONNECT_CONTROL_PLANE_NAME\` (deploy.yaml)."
+            echo
+            echo "State file: \`state/$ENVIRONMENT/$WS.kong.yaml\`. Changes against Konnect right now:"
+            echo '```diff'; head -c 55000 .work/diff.txt; echo '```'
+          } > .work/pr-body.md
+
+      - name: Open a pull request with the state file and the diff
+        if: steps.exists.outputs.found == 'true'
+        id: pr
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: apiops/${{ env.ENVIRONMENT }}-${{ env.WS }}
+          base: main
+          title: "${{ env.ENVIRONMENT }}/${{ env.WS }}: deploy new decK state"
+          commit-message: "chore(${{ env.ENVIRONMENT }}/${{ env.WS }}): update decK state"
+          add-paths: |
+            state/${{ env.ENVIRONMENT }}/${{ env.WS }}.kong.yaml
+            ${{ env.ENVIRONMENT }}/${{ env.WS }}/routes_service/**
+          body-path: .work/pr-body.md
+          delete-branch: true

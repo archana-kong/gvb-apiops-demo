@@ -1,0 +1,32 @@
+openapi: 3.0.3
+info:
+  title: finance-paymentverification-v1
+  version: 1.0.0
+  description: >-
+    DEMO API for public transport payment verification. The name and path follow the 3scale ACC inventory; the operation is a placeholder.
+x-kong-name: finance-paymentverification-v1
+servers:
+  # placeholder backend; the real host for each environment is set by npe/finance/patches/
+  - url: https://backend.example.com
+tags:
+  - name: finance
+    description: Finance domain APIs.
+security:
+  - xApiKey: []
+paths:
+  /analytics/publictransportpayment/verification/v1/verifications:
+    get:
+      tags: [finance]
+      operationId: listVerifications
+      summary: List verifications
+      description: Lists the verifications visible to the calling application.
+      responses:
+        "200":
+          description: OK
+components:
+  securitySchemes:
+    xApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: API key sent in the X-API-Key header.

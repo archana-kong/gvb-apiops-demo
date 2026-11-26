@@ -1,0 +1,12 @@
+_format_version: "3.0"
+# Authorization: only consumers in the group payments-ecommerce-v1 may call this API.
+add-plugins:
+  - selectors:
+      - "$..services[?(@.name=='payments-ecommerce-v1')]"
+    overwrite: false
+    plugins:
+      - name: acl
+        config:
+          allow:
+            - payments-ecommerce-v1
+          hide_groups_header: true
